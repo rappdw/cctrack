@@ -156,6 +156,6 @@ def test_older_openai_rows(model, inp, cached, out):
 
 
 def test_rate_card_version_and_unlisted_ids():
-    assert cctrack.RATE_CARD_VERSION == "2026-11-24"
+    assert cctrack.RATE_CARD_VERSION == "2026-12-16"
     assert not cctrack.is_known_model("codex-auto-review")
     assert not cctrack.is_known_model("gpt-daybreak-blue-latest")

@@ -1,6 +1,6 @@
 # cctrack
 
-A lightweight CLI tool that scans [Claude Code](https://docs.anthropic.com/en/docs/claude-code) and [Codex CLI](https://github.com/openai/codex) logs and reports token usage and estimated cost. Zero dependencies, runs anywhere Python 3.10+ is available.
+A lightweight CLI tool that scans [Claude Code](https://docs.anthropic.com/en/docs/claude-code), [Codex CLI](https://github.com/openai/codex) and [Antigravity](https://antigravity.google) logs and reports token usage and estimated cost. Zero dependencies, runs anywhere Python 3.10+ is available.
 
 ## Install
 
@@ -30,6 +30,7 @@ cctrack --dirs ~/.claude/projects ~/old-machine/projects
 # Only one coding agent (default: all found)
 cctrack --agent claude
 cctrack --agent codex
+cctrack --agent antigravity
 
 # Repeat runs re-read only changed log files (see Parse cache)
 cctrack --rebuild-cache   # read everything and replace the cache
@@ -61,7 +62,7 @@ Daily breakdown:
 
 ## What it does
 
-1. Walks `~/.claude/projects/` — and each [Sandy](#sandy-sandboxes) sandbox's `claude/projects/` — for Claude Code transcripts, and each Codex home for Codex rollouts
+1. Walks `~/.claude/projects/` — and each [Sandy](#sandy-sandboxes) sandbox's `claude/projects/` — for Claude Code transcripts, each Codex home for Codex rollouts, and each Gemini home for Antigravity conversations
 2. Re-reads only the log files that changed since the last run, taking the rest from its [parse cache](#parse-cache)
 3. Parses `assistant` events with token usage
 4. Deduplicates API message/response identities across files, Sandy sandboxes and remote hosts, keeping the fullest usage snapshot
@@ -84,12 +85,23 @@ Recorded `service_tier` settings (`priority`/`fast`, `flex`, or `default`/`stand
 
 Costs are at OpenAI's **API list prices**. If you use Codex through a ChatGPT plan, that's an API-equivalent value, not what you're billed — the same is true of Claude Code on a Claude subscription.
 
+## Antigravity
+
+cctrack reads [Antigravity](https://antigravity.google) usage — the app, the IDE and the `agy` CLI that replaced Gemini CLI — from `~/.gemini/antigravity*/conversations/*.db` and every [Sandy sandbox](#sandy-sandboxes)'s `antigravity/gemini/`, and with `--remote`, from each host. Each conversation is a SQLite database with one row per model call.
+
+- **Read-only, even while Antigravity runs.** A database with pending writes is copied with its WAL to a private temp directory and read there, so cctrack never locks or writes to a live conversation.
+- **Token classes.** Each call records uncached input, output (thinking included, as Google bills it), cache reads and cache writes. Antigravity stores these in an undocumented binary format; the field layout was taken from the `agy` binary and checked on real conversations (every call's cache read equals the previous call's prompt; output equals thinking plus response).
+- **Its own cost source.** Like Codex, Antigravity is priced from its own logs and never touched by Claude Code's statusline hook. Calls are dated by their first step and deduplicated across copies of a conversation (e.g. `antigravity-backup`).
+- **Not yet:** project names (cctrack doesn't yet read a working directory from a conversation, so they show as `(unknown)`; the sandbox is still shown), and the older Gemini CLI's `~/.gemini/tmp/*/chats` files. A host that can't run cctrack's remote parser (no Python 3.10+) contributes no Antigravity usage, because the raw-log fallback can't stream SQLite files.
+
+Costs are at Google's **API list prices**. If you use Antigravity through a Google AI Pro/Ultra plan, that's an API-equivalent value, not what you're billed.
+
 ## Sandy sandboxes
 
 cctrack finds every [Sandy](https://github.com/rappdw/sandy) sandbox on the machine (and on `--remote` hosts) and includes its Claude Code and Codex usage. It follows sandy's published host-side path contract:
 
 - **Finding sandboxes:** a direct scan of `$SANDY_HOME/sandboxes/*` (default `~/.sandy/sandboxes`), the same on `--remote` hosts. `sandy --print-state` can take many seconds, so cctrack only asks it when that directory doesn't exist, waiting at most 15 seconds (`CCTRACK_SANDY_TIMEOUT`).
-- **Per sandbox:** Claude Code transcripts from `claude/projects/`, statusline-hook data from `claude/cctrack/`, Codex rollouts from `codex/sessions/` and `codex/archived_sessions/`. Other files under `claude/` (`history.jsonl`, job timelines, tool-audit logs) aren't transcripts and are ignored.
+- **Per sandbox:** Claude Code transcripts from `claude/projects/`, statusline-hook data from `claude/cctrack/`, Codex rollouts from `codex/sessions/` and `codex/archived_sessions/`, Antigravity conversations from `antigravity/gemini/antigravity*/conversations/`. Other files under `claude/` (`history.jsonl`, job timelines, tool-audit logs) aren't transcripts and are ignored.
 - **Copies:** matching API identities are charged once across all collected locations. The fullest usage snapshot wins; equivalent copies have deterministic attribution. Session JSON/CSV includes `source_locations` and `source_files` so every copy remains traceable. Raw statusline histories are merged before calculating cost increments. Old monthly hook summaries contain no session identities, so copied summaries cannot yet be deduplicated reliably.
 - **Temporary copies:** the hidden `.rsync-from.<name>.<pid>/` copy that exists while `sandy --rsync-from` is pulling a sandbox in is skipped, as are `.lock` directories. A sandbox's Codex home is never shared with the host's `~/.codex`, and transcript history copied between hosts with `sandy --rsync` is deduplicated by API message/response identity.
 
@@ -170,7 +182,7 @@ It's installed as Claude Code's `statusLine` command (`~/.claude/hooks/cctrack-h
 
 ## Remote aggregation
 
-With `--remote`, cctrack reads each host's Claude Code transcripts, Codex rollouts and statusline hook data (`~/.claude/cctrack/`), including the host's Sandy sandboxes. Usage from every machine is then reconciled and summed per day. Requires SSH key auth.
+With `--remote`, cctrack reads each host's Claude Code transcripts, Codex rollouts, Antigravity conversations and statusline hook data (`~/.claude/cctrack/`), including the host's Sandy sandboxes. Usage from every machine is then reconciled and summed per day. Requires SSH key auth.
 
 **Logs are parsed on the host.** Over one SSH connection, cctrack sends its own code to the host and runs it with `python3 -`. Only the usage records come back: ids, timestamps, models and token counts, compressed. Raw logs are mostly conversation content, so this cuts the transfer from gigabytes to megabytes. The host doesn't need cctrack installed, nothing on it is changed, and the results are the same as reading the raw logs. If the host has no Python 3.10+, cctrack says so and streams the raw logs instead, gzip-compressed. Set `CCTRACK_REMOTE_PARSE=0` to always stream.
 
@@ -188,7 +200,7 @@ cctrack --install-hook --remote dgx macbook-air
 
 cctrack remembers what it read from each log file, so a repeat run re-reads only the files that changed. The first run reads everything. So does the first run after any change to cctrack, the Python version or the text encoding: it takes as long as an uncached run. Runs after that are much faster.
 
-- **What's stored:** for each Claude Code transcript, Codex rollout and statusline-hook file, the usage records parsed from it: ids, file paths, working directories, git branches, timestamps, models and token counts. It never stores prompt or response text. It never stores prices or totals either: costs are worked out fresh on every run, so a rate-card fix applies to all history. That comes to a few tens of bytes per usage record.
+- **What's stored:** for each Claude Code transcript, Codex rollout, Antigravity conversation and statusline-hook file, the usage records parsed from it: ids, file paths, working directories, git branches, timestamps, models and token counts. It never stores prompt or response text. It never stores prices or totals either: costs are worked out fresh on every run, so a rate-card fix applies to all history. That comes to a few tens of bytes per usage record.
 - **Where:** one file, `~/.cache/cctrack/cache.sqlite3` (or under `$XDG_CACHE_HOME/cctrack`, or in `$CCTRACK_CACHE_DIR`), readable only by you. You can always delete it safely: the next run reads everything again.
 - **When a file is read again:** when its size or modification time changes. A file modified in the last two seconds is read but not remembered, because it may still be being written. Files that haven't been seen for 30 days are dropped from the cache.
 - **`--remote` hosts** are cached on this machine, not on the host. cctrack sends the host the size and modification time it holds for each of the host's files. The host reads and sends back only the files that changed, and nothing on the host is written. The raw-log fallback (`CCTRACK_REMOTE_PARSE=0`, or a host without Python 3.10+) isn't cached. A host that can't be reached is left out of the report, as before: its cached data isn't used.
@@ -255,7 +267,21 @@ OpenAI prices (for Codex) are from [OpenAI's pricing page](https://developers.op
 
 Codex variants without their own price (e.g. `gpt-5.1-codex`) are priced as their base model, consistent with the one variant OpenAI does list (`gpt-5.3-codex` = `gpt-5.2`). Long-context and Haiku 5.5 prompt-length tiers are applied to the whole request, including cache tokens when selecting the tier. The historical Sonnet 4/4.5 premium follows [Anthropic's published whole-request pricing](https://claude.com/resources/articles/1m-context), rather than ccusage 20.0.34's marginal calculation. Explicit aliases include `gpt-5.1-codex-mini` (GPT-5 mini), `gpt-5.1-codex-max` (GPT-5.1), and `gpt-5.6` (GPT-5.6 Sol); dated snapshots of those aliases are supported.
 
-**Every model version has its own row.** A model only matches a row if it is that version or a dated snapshot of it — never a newer minor version. So a newly released model (say `claude-opus-5-7`, or `gpt-5.9-codex-mini`) shows as unknown and is flagged with `?` in the Model column, rather than silently inheriting its predecessor's price. Unknown Claude models are estimated at Sonnet rates, unknown OpenAI models at GPT-5 rates. Pricing is date-aware, so any time-limited introductory price applies only to usage on the days it was in effect.
+Google prices (for Antigravity) are from [Google's Gemini API pricing page](https://aistudio.google.com/docs/pricing), Standard paid tier, last checked 2026-12-16. Output includes thinking tokens. Google charges nothing extra for implicit cache writes, so they bill as input — until 2027-01-12, when cache writes on Gemini 4 models cost 1.25× input. Gemini 3.8 and 3.6 Flash double on 2027-01-01. Unknown Gemini models are flagged `?` and estimated at Gemini 4 Neon rates.
+
+| Google model | Input | Cached input | Output | Notes |
+|---|---|---|---|---|
+| gemini-4-carbon | $4.00 | $0.20 | $20.00 | cache writes $5.00 from 2027-01-12 |
+| gemini-4-neon | $3.00 | $0.15 | $15.00 | cache writes $3.75 from 2027-01-12 |
+| gemini-4-hydrogen | $1.50 | $0.075 | $7.50 | cache writes $1.875 from 2027-01-12 |
+| gemini-3.8-flash / gemini-3.6-flash | $0.75 | $0.075 | $3.75 | $1.50 / $0.15 / $7.50 from 2027-01-01 |
+| gemini-3.5-flash-lite | $0.30 | $0.03 | $2.50 | |
+| gemini-3.1-pro-preview | $2.00 | $0.20 | $12.00 | over 200K prompt: $4 / $0.40 / $18 |
+| gemini-3.1-flash-lite | $0.25 | $0.025 | $1.50 | |
+| gemini-3-flash-preview | $0.50 | $0.05 | $3.00 | |
+| gemini-2.5-flash-lite | $0.10 | $0.01 | $0.40 | |
+
+**Every model version has its own row.** A model only matches a row if it is that version or a dated snapshot of it — never a newer minor version. So a newly released model (say `claude-opus-5-7`, or `gpt-5.9-codex-mini`) shows as unknown and is flagged with `?` in the Model column, rather than silently inheriting its predecessor's price. Unknown Claude models are estimated at Sonnet rates, unknown OpenAI models at GPT-5 rates, unknown Gemini models at Gemini 4 Neon rates. Pricing is date-aware, so any time-limited introductory price applies only to usage on the days it was in effect.
 
 ## Accounting regression checks
 

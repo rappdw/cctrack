@@ -66,6 +66,21 @@ def _an(family, tier, inp, cw5, cw1h, read, out, lc=None):
     return row
 
 
+def _gm(family, tier, inp, cached, out, cache_write=None, lc=None, intro=None):
+    """Build a Google Gemini rate-card row (see the Gemini block in RATES)."""
+    row = {"family": family, "tier": tier, "provider": "google",
+           "input": inp, "output": out, "cache_read": cached}
+    row["cache_write"] = row["cache_write_1h"] = inp if cache_write is None else cache_write
+    if lc:
+        l_in, l_cached, l_out, over = lc
+        row["long_context"] = {"over": over, "input": l_in, "output": l_out,
+                               "cache_read": l_cached, "cache_write": l_in,
+                               "cache_write_1h": l_in}
+    if intro:
+        row["intro"] = dict(intro)
+    return row
+
+
 RATES = [
     _an("claude-fable-5-2",      "frontier",  8.00, 10.00, 16.00, 0.20,  40.00),
     _an("claude-mythos-5-2",     "frontier",  8.00, 10.00, 16.00, 0.20,  40.00),
@@ -143,6 +158,33 @@ RATES = [
     _oa("gpt-4o",        "sonnet",    2.50, 1.25,  10.00),
     _oa("o3-pro",        "frontier", 20.00, None,  80.00),
     _oa("o3",            "sonnet",    2.00, 0.50,   8.00),
+] + [
+    # ── Google Gemini (Antigravity). Source: https://aistudio.google.com/docs/pricing
+    # (Standard paid tier, fetched 2026-12-16). Output includes thinking tokens.
+    # "Context caching" is the cached-input rate; Google lists no write charge for
+    # implicit caching, so a cache write bills as ordinary input — except Gemini 4
+    # from 2027-01-12, where a cache write costs 1.25x input (the base row; the
+    # earlier rate is its "intro"). Gemini 3.8/3.6 Flash rise on 2027-01-01 (base
+    # row = 2027 price, "intro" = the 2026 price). Gemini 3.1 Pro's higher rates
+    # apply to prompts over 200K tokens (cached included). Audio-input rates
+    # differ for some Flash models; Antigravity usage is text.
+    _gm("gemini-4-carbon",        "opus",   4.00, 0.20,  20.00, 5.00,
+        intro={"until": "2027-01-11", "cache_write": 4.00, "cache_write_1h": 4.00}),
+    _gm("gemini-4-neon",          "sonnet", 3.00, 0.15,  15.00, 3.75,
+        intro={"until": "2027-01-11", "cache_write": 3.00, "cache_write_1h": 3.00}),
+    _gm("gemini-4-hydrogen",      "sonnet", 1.50, 0.075,  7.50, 1.875,
+        intro={"until": "2027-01-11", "cache_write": 1.50, "cache_write_1h": 1.50}),
+    _gm("gemini-3.8-flash",       "haiku",  1.50, 0.15,   7.50,
+        intro={"until": "2026-12-31", "input": 0.75, "cache_read": 0.075, "output": 3.75,
+               "cache_write": 0.75, "cache_write_1h": 0.75}),
+    _gm("gemini-3.6-flash",       "haiku",  1.50, 0.15,   7.50,
+        intro={"until": "2026-12-31", "input": 0.75, "cache_read": 0.075, "output": 3.75,
+               "cache_write": 0.75, "cache_write_1h": 0.75}),
+    _gm("gemini-3.5-flash-lite",  "haiku",  0.30, 0.03,   2.50),
+    _gm("gemini-3.1-pro-preview", "sonnet", 2.00, 0.20,  12.00, lc=(4.00, 0.40, 18.00, 200_000)),
+    _gm("gemini-3.1-flash-lite",  "haiku",  0.25, 0.025,  1.50),
+    _gm("gemini-3-flash-preview", "haiku",  0.50, 0.05,   3.00),
+    _gm("gemini-2.5-flash-lite",  "haiku",  0.10, 0.01,   0.40),
 ]
 
 # Explicit aliases only: never guess a newly released model's price.
@@ -194,11 +236,13 @@ SONNET_RATES = next(r for r in RATES if r["family"] == "claude-sonnet-4")  # fal
 # Unknown OpenAI/Codex models fall back to the base GPT-5 rates (and are flagged
 # "?"), not to Claude Sonnet — the two price lists are unrelated.
 OPENAI_FALLBACK_RATES = next(r for r in RATES if r["family"] == "gpt-5")
+# Unknown Gemini models fall back to Gemini 4 Neon (flagged "?").
+GOOGLE_FALLBACK_RATES = next(r for r in RATES if r["family"] == "gemini-4-neon")
 
 # Suffix words that denote a DIFFERENT size/price tier. A model whose id adds
 # one of these past a family's prefix (e.g. an unlisted gpt-5.9-codex-mini vs gpt-5.9) must
 # not silently inherit that family's price — it's treated as unknown instead.
-_TIER_WORDS = {"mini", "nano", "pro", "max", "luna", "terra", "sol", "astra"}
+_TIER_WORDS = {"mini", "nano", "pro", "max", "luna", "terra", "sol", "astra", "lite"}
 
 
 def _family_matches(model: str, family: str) -> bool:
@@ -225,6 +269,17 @@ def _family_matches(model: str, family: str) -> bool:
 
 def _is_openai_model(model: str) -> bool:
     return model.startswith(("gpt-", "codex", "o1", "o3", "o4"))
+
+
+def _is_google_model(model: str) -> bool:
+    return model.startswith(("gemini-", "antigravity-"))
+
+
+def _fallback_rates(model: str) -> dict:
+    """The row an unknown model is priced at (it's flagged "?")."""
+    if _is_openai_model(model):
+        return OPENAI_FALLBACK_RATES
+    return GOOGLE_FALLBACK_RATES if _is_google_model(model) else SONNET_RATES
 
 
 def _find_rate_row_uncached(model: str) -> dict | None:
@@ -260,13 +315,13 @@ def get_rates(model: str, date_str: str | None = None,
               request_input: int | None = None,
               service_tier: str | None = None) -> dict:
     """Match model name to a rate-card family. Unknown models fall back to
-    Sonnet (Claude) or GPT-5 (OpenAI). When `date_str` (YYYY-MM-DD) falls within
+    Sonnet (Claude), GPT-5 (OpenAI) or Gemini 4 Neon (Google). When `date_str` (YYYY-MM-DD) falls within
     a family's introductory-pricing window the introductory rates apply; when
     `request_input` (the request's total input tokens) exceeds a family's
     long-context threshold, the long-context rates apply."""
     r = _find_rate_row(model)
     if r is None:
-        return OPENAI_FALLBACK_RATES if _is_openai_model(model) else SONNET_RATES
+        return _fallback_rates(model)
     intro = r.get("intro")
     if intro and date_str and date_str <= intro["until"]:
         merged = dict(r)
@@ -2324,7 +2379,7 @@ def parse_events(files: list[str], file_stats: dict | None = None,
 # Model and cwd come from the most recent "turn_context"; thread id and git
 # branch from "session_meta".
 
-AGENT_LABELS = {"claude": "Claude Code", "codex": "Codex"}
+AGENT_LABELS = {"claude": "Claude Code", "codex": "Codex", "antigravity": "Antigravity"}
 
 
 def codex_home() -> Path:
@@ -2751,6 +2806,332 @@ def parse_remote_codex_events(host: str, file_stats: dict | None = None) -> list
     return _remote_parse(host, raw, REMOTE_CODEX_SEP, parse_codex_lines, file_stats)
 
 
+# ── Antigravity (Google) ────────────────────────────────────────────────
+#
+# Antigravity (the app, the IDE and the `agy` CLI that replaced Gemini CLI)
+# keeps one SQLite database per conversation:
+#   ~/.gemini/antigravity{,-cli,-ide,…}/conversations/<conversation id>.db
+# A Sandy sandbox's Antigravity home is <sandbox>/antigravity/, holding the
+# sandbox's ~/.gemini as gemini/. Table `gen_metadata` has one row per model
+# call; its `data` blob is a protobuf (CortexStepGeneratorMetadata) with no
+# published schema. Field numbers below come from the descriptors in the agy
+# binary (as read by codetok) and were checked on real data (2026-12-16):
+#   1 chat_model { 4 usage {2 input, 3 output, 4 cache_write, 5 cache_read,
+#                           9 thinking, 10 response},
+#                  19 response_model, 21 model_display_name }
+#   2 step_indices (repeated, packed)
+# input EXCLUDES cache reads (each call's cache_read equals the previous call's
+# whole prompt) and output INCLUDES thinking (output == thinking + response on
+# every call). The call's time is its first step's created_at (steps.metadata
+# field 1, a Timestamp), else finished_generating_at (field 7).
+# Databases are read from a private copy (with their WAL), never opened in
+# place, so a running Antigravity is never locked or written to.
+
+def gemini_homes() -> list[Path]:
+    """~/.gemini plus each Sandy sandbox's antigravity/gemini, deduplicated by real path."""
+    homes, seen = [], set()
+    for h in [Path.home() / ".gemini"] + [r / "antigravity" / "gemini" for r in sandbox_roots()]:
+        if not h.is_dir():
+            continue
+        key = h.resolve()
+        if key not in seen:
+            seen.add(key)
+            homes.append(h)
+    return homes
+
+
+def discover_antigravity_files(home: Path | list[Path] | None = None) -> list[str]:
+    """Conversation databases under every antigravity*/conversations/ of one Gemini
+    home, a list of them, or (default) every home on this machine. Backup copies
+    (antigravity-backup) are included: the same conversation id and call index
+    dedup across copies."""
+    homes = gemini_homes() if home is None else list(home) if isinstance(home, (list, tuple)) else [home]
+    found: list[str] = []
+    for h in homes:
+        try:
+            subs = sorted(p for p in h.iterdir() if p.name.startswith("antigravity") and p.is_dir())
+        except OSError:
+            continue
+        for sub in subs:
+            conv = sub / "conversations"
+            if conv.is_dir():
+                found.extend(str(f) for f in sorted(conv.glob("*.db")) if f.is_file())
+    return found
+
+
+def _antigravity_sig(path: str) -> tuple[int, int] | None:
+    """(size, mtime_ns) standing for a database AND its WAL: sizes summed, the later
+    mtime. Any write touches one of them, so a changed conversation never matches."""
+    db = _file_sig(path)
+    if db is None:
+        return None
+    wal = _file_sig(path + "-wal")
+    if wal is None:
+        return db
+    return (db[0] + wal[0], max(db[1], wal[1]))
+
+
+def _pb_varint(b: bytes, i: int) -> tuple[int, int]:
+    shift = val = 0
+    while True:
+        if i >= len(b) or shift > 63:
+            raise ValueError("bad varint")
+        x = b[i]
+        i += 1
+        val |= (x & 0x7F) << shift
+        if not x & 0x80:
+            return val, i
+        shift += 7
+
+
+def _pb_fields(b: bytes) -> list[tuple[int, int, object]]:
+    """Top-level (field number, wire type, value) of a protobuf message. Raises
+    ValueError on malformed input."""
+    out, i, n = [], 0, len(b)
+    while i < n:
+        key, i = _pb_varint(b, i)
+        num, wire = key >> 3, key & 7
+        if num == 0:
+            raise ValueError("field 0")
+        if wire == 0:
+            v, i = _pb_varint(b, i)
+        elif wire == 1:
+            v, i = int.from_bytes(b[i:i + 8], "little"), i + 8
+        elif wire == 2:
+            ln, i = _pb_varint(b, i)
+            v, i = b[i:i + ln], i + ln
+        elif wire == 5:
+            v, i = int.from_bytes(b[i:i + 4], "little"), i + 4
+        else:
+            raise ValueError(f"wire type {wire}")
+        if i > n:
+            raise ValueError("truncated")
+        out.append((num, wire, v))
+    return out
+
+
+def _pb_first(fields, num: int, wire: int):
+    for n, w, v in fields:
+        if n == num and w == wire:
+            return v
+    return None
+
+
+def _pb_repeated_varint(fields, num: int) -> list[int]:
+    out: list[int] = []
+    for n, w, v in fields:
+        if n != num:
+            continue
+        if w == 0:
+            out.append(v)
+        elif w == 2:
+            i = 0
+            while i < len(v):
+                x, i = _pb_varint(v, i)
+                out.append(x)
+    return out
+
+
+def _pb_timestamp(fields, num: int) -> str | None:
+    """A google.protobuf.Timestamp field as an ISO UTC string (ms), or None."""
+    raw = _pb_first(fields, num, 2)
+    if raw is None:
+        return None
+    try:
+        t = _pb_fields(raw)
+    except ValueError:
+        return None
+    sec, nanos = _pb_first(t, 1, 0) or 0, _pb_first(t, 2, 0) or 0
+    if not 0 < sec < 4102444800 or nanos >= 1_000_000_000:     # before 2100
+        return None
+    dt = datetime.fromtimestamp(sec, timezone.utc) + timedelta(microseconds=nanos // 1000)
+    return dt.strftime("%Y-%m-%dT%H:%M:%S.") + f"{dt.microsecond // 1000:03d}Z"
+
+
+def _antigravity_read(path: str) -> tuple[list, list] | None:
+    """(gen_metadata rows, steps rows) of one conversation database, or None if it
+    can't be read. With a non-empty WAL the database and WAL are copied to a private
+    temp dir and the copy is opened (a pair that changed while being copied is
+    retried); otherwise, or if it never settles, the file is opened immutable."""
+    import shutil
+    import sqlite3
+    import tempfile
+    from urllib.parse import quote
+
+    def read(con) -> tuple[list, list]:
+        try:
+            gen = con.execute("SELECT idx, data FROM gen_metadata ORDER BY idx").fetchall()
+            try:
+                steps = con.execute("SELECT idx, metadata FROM steps").fetchall()
+            except sqlite3.Error:
+                steps = []
+            return gen, steps
+        finally:
+            con.close()
+
+    def immutable() -> tuple[list, list] | None:
+        try:
+            return read(sqlite3.connect(f"file:{quote(os.path.abspath(path))}?immutable=1",
+                                        uri=True))
+        except sqlite3.Error:
+            return None
+
+    def stamp():
+        return (_file_sig(path), _file_sig(path + "-wal"))
+
+    for attempt in range(3):
+        if attempt:
+            time.sleep(0.02)
+        before = stamp()
+        if before[0] is None:
+            return None
+        if before[1] is None or before[1][0] == 0:
+            return immutable()
+        try:
+            with tempfile.TemporaryDirectory(prefix="cctrack-agy-") as tmp:
+                copy = os.path.join(tmp, "c.db")
+                shutil.copyfile(path, copy)
+                shutil.copyfile(path + "-wal", copy + "-wal")
+                if stamp() != before:
+                    continue
+                return read(sqlite3.connect(copy))
+        except (OSError, sqlite3.Error):
+            continue
+    return immutable()
+
+
+def _antigravity_events(gen: list, steps: list, conv_id: str, source: str,
+                        stats: dict | None) -> list[dict]:
+    """One event per gen_metadata row with usage and a datable first step."""
+    step_ts: dict = {}
+    for idx, md in steps:
+        if not md:
+            continue
+        try:
+            f = _pb_fields(bytes(md))
+        except (ValueError, TypeError):
+            continue
+        ts = _pb_timestamp(f, 1) or _pb_timestamp(f, 7)
+        if ts:
+            step_ts[idx] = ts
+    events = []
+    for idx, data in gen:
+        if stats is not None:
+            stats["lines"] += 1
+        try:
+            top = _pb_fields(bytes(data or b""))
+            chat_raw = _pb_first(top, 1, 2)
+            chat = _pb_fields(chat_raw) if chat_raw is not None else []
+            u_raw = _pb_first(chat, 4, 2)
+            usage = _pb_fields(u_raw) if u_raw is not None else []
+            step_list = _pb_repeated_varint(top, 2)
+        except (ValueError, TypeError):
+            if stats is not None:
+                stats["bad_lines"] += 1
+            continue
+        inp, out, cw, cr = (_pb_first(usage, k, 0) or 0 for k in (2, 3, 4, 5))
+        if not (inp or out or cw or cr):
+            continue                     # calls that failed or were cancelled
+        ts = next((step_ts[s] for s in step_list if s in step_ts), None)
+        if ts is None:
+            if stats is not None:
+                stats["bad_lines"] += 1  # usage we can't date
+            continue
+        if stats is not None:
+            _note_ts(stats, ts)
+        model = ""
+        for num in (19, 21):
+            v = _pb_first(chat, num, 2)
+            if v:
+                model = bytes(v).decode("utf-8", "replace")
+                break
+        events.append({
+            "model": model or "antigravity-unknown",
+            "timestamp": ts,
+            "input": inp, "output": out, "cache_read": cr, "cache_write": cw,
+            "cache_write_1h": 0,
+            "_request_id": f"antigravity:{conv_id}:{idx}",
+            "_request_input": inp + cr + cw,
+            "source": source,
+            "session_id": conv_id,
+            "project": _project_name(""), "cwd": "", "git_branch": "",
+            "agent": "antigravity",
+            "service_tier": None,
+            "parent_session_id": "", "is_sidechain": False, "agent_id": "",
+        })
+    if stats is not None:
+        stats["records"] += len(events)
+    return events
+
+
+def _parse_antigravity_file(path: str, *, source: str = "local", label: str | None = None,
+                            want_stats: bool = False) -> dict | None:
+    """The per-file seam for a conversation database: {"events", "stats"} or None if
+    unreadable. Events are tagged with `label` (default `path`)."""
+    got = _antigravity_read(path)
+    if got is None:
+        return None
+    st = new_parse_stats() if want_stats else None
+    events = _antigravity_events(got[0], got[1], Path(path).stem, source, st)
+    for e in events:
+        _tag_event_file(e, path if label is None else label)
+    return {"events": events, "stats": st}
+
+
+def _parse_antigravity_cached(store, path: str, *, source: str = "local",
+                              want_stats: bool = False) -> dict | None:
+    """_parse_antigravity_file with the parse cache in front (kind "antigravity"; the
+    signature covers the WAL). Stored only if it parsed, wasn't racy and didn't change."""
+    if store is None or not store.enabled or not _key_text_ok(path, source):
+        return _parse_antigravity_file(path, source=source, want_stats=want_stats)
+    params = _cache_params(source, path, path, False)
+    sig = _antigravity_sig(path)
+    if sig is not None:
+        p = store.get("local", "antigravity", path, sig, params)
+        if p is not None:
+            return {"events": p["events"], "stats": p["stats"] if want_stats else None}
+    store.counts["misses"] += 1
+    r = _parse_antigravity_file(path, source=source, want_stats=True)
+    if r is None:
+        return None
+    if sig is not None and _antigravity_sig(path) == sig and not _is_racy(sig, time.time_ns()):
+        store.put("local", "antigravity", path, sig, r, params)
+    return r if want_stats else {"events": r["events"], "stats": None}
+
+
+def parse_antigravity_events(files: list[str], source: str = "local",
+                             file_stats: dict | None = None,
+                             cache: "CacheStore | None" = None) -> list[dict]:
+    """Parse conversation databases; dedup calls across copies of a conversation."""
+    event_lists = []
+    progress = Progress("Reading Antigravity conversations")
+    n = len(files)
+    hits0 = _cache_hits(cache)
+    for i, path in enumerate(files, 1):
+        progress.update(_files_progress(i, n, cache, hits0))
+        r = _parse_antigravity_cached(cache, path, source=source, want_stats=file_stats is not None)
+        if r is None:
+            if file_stats is not None:
+                file_stats[path] = {**new_parse_stats(), "unreadable": True}
+            continue
+        if file_stats is not None:
+            file_stats[path] = r["stats"]
+        event_lists.append(r["events"])
+    progress.done()
+    return dedup_events(event_lists)
+
+
+def parse_remote_antigravity_events(host: str, file_stats: dict | None = None) -> list[dict]:
+    """A host's Antigravity calls from its parsed bundle. The raw-stream fallback
+    can't carry SQLite files, so a host that couldn't parse remotely has none."""
+    bundle = _remote_bundle_cache.get(host)
+    if bundle is not None and bundle.get("ok"):
+        if file_stats is not None:
+            file_stats.update(bundle.get("antigravity_stats", {}))
+        return bundle.get("antigravity", [])
+    return []
+
+
 # ── Remote parsing ──────────────────────────────────────────────────────
 #
 # Streaming a host's raw logs moves gigabytes of conversation content that is
@@ -2911,8 +3292,19 @@ def _remote_stat_item(path: str, known: dict) -> tuple:
 
 
 def _remote_file_item(host: str, kind: str, path: str, known: dict) -> list | None:
-    """One Claude/Codex file's wire item: a hit marker (stat matches the manifest and the
-    file can be decoded here) or its own per-file parse. None = unreadable (no item)."""
+    """One Claude/Codex/Antigravity file's wire item: a hit marker (stat matches the
+    manifest and the file can be decoded here) or its own per-file parse. None =
+    unreadable (no item)."""
+    if kind == "antigravity":
+        sig = _antigravity_sig(path)
+        k = known.get(path)
+        if sig is not None and isinstance(k, (list, tuple)) and list(k) == [sig[0], sig[1]]:
+            return [path, sig[0], sig[1], "h"]
+        r = _parse_antigravity_file(path, source=host, label=f"{host}:{path}", want_stats=True)
+        if r is None:
+            return None
+        ok = sig is not None and _antigravity_sig(path) == sig and not _is_racy(sig, time.time_ns())
+        return [path, *(sig or (0, 0)), "s" if ok else "n", r]
     sig, hit = _remote_stat_item(path, known)
     if hit and (not (kind == "codex" and path.endswith(".zst")) or _zstd_available()):
         return [path, sig[0], sig[1], "h"]
@@ -2948,7 +3340,8 @@ def _remote_hook_items(host: str, hook_dirs, known: dict) -> list | None:
 
 
 def _remote_collect_files(host: str, want_claude: bool, want_codex: bool,
-                          timing: bool = False, manifest: dict | None = None) -> dict:
+                          timing: bool = False, manifest: dict | None = None,
+                          want_antigravity: bool = False) -> dict:
     """Runs ON the remote host; read-only; never opens a cache. Same discovery as the
     raw stream. Returns the v2 wire data: per file, in discovery order, a hit marker or
     that file's own per-file parse; never deduped across files."""
@@ -3023,7 +3416,19 @@ def _remote_collect_files(host: str, want_claude: bool, want_codex: bool,
             census_paths["codex parse"] = files
         collect("codex", files, Progress("parsing Codex rollouts"))
         if timing:
-            phases["codex parse"] = time.perf_counter() - t
+            now = time.perf_counter()
+            phases["codex parse"] = now - t
+            t = now
+    if want_antigravity:
+        files = discover_antigravity_files()
+        if timing:
+            now = time.perf_counter()
+            phases["discovery"] += now - t
+            t = now
+            census_paths["antigravity parse"] = files
+        collect("antigravity", files, Progress("parsing Antigravity conversations"))
+        if timing:
+            phases["antigravity parse"] = time.perf_counter() - t
     if timing:
         out["timing"] = {"phases": phases,
                          "census": {k: _file_census(v) for k, v in census_paths.items()}}
@@ -3056,7 +3461,7 @@ def _assemble_remote_bundle(host: str, data: dict, store) -> dict | None:
             stats[f"{host}:{path}"] = p["stats"]
         return lists, stats
 
-    for kind in ("claude", "codex"):
+    for kind in ("claude", "codex", "antigravity"):
         if kind in data["files"]:
             got = walk(kind)
             if got is None:
@@ -3082,19 +3487,20 @@ def _assemble_remote_bundle(host: str, data: dict, store) -> dict | None:
     return res
 
 
-def _remote_collect(host: str, want_claude: bool, want_codex: bool, timing: bool = False) -> dict:
+def _remote_collect(host: str, want_claude: bool, want_codex: bool, timing: bool = False,
+                    want_antigravity: bool = False) -> dict:
     """The v1-shaped per-host result (claude, claude_stats, codex, codex_stats, zst_skipped,
     hook, timing, python), as the local side assembles it from the v2 wire data with no
     cache. Kept for tests and as the definition of "the per-host result"."""
-    res = _assemble_remote_bundle(host, _remote_collect_files(host, want_claude, want_codex, timing),
-                                  None)
+    res = _assemble_remote_bundle(host, _remote_collect_files(
+        host, want_claude, want_codex, timing, want_antigravity=want_antigravity), None)
     for k in ("cache_counts", "_cached", "_local_merge"):
         res.pop(k, None)
     return res
 
 
 def _remote_main(host: str, want_claude: bool, want_codex: bool, timing: bool = False,
-                 manifest: str = "") -> None:
+                 manifest: str = "", want_antigravity: bool = False) -> None:
     """Entry point of the program fetch_remote_bundle sends to the host."""
     global _remote_progress_lines
     _remote_progress_lines = True
@@ -3107,7 +3513,8 @@ def _remote_main(host: str, want_claude: bool, want_codex: bool, timing: bool = 
                 known = None
     except Exception:
         known = None
-    data = _remote_collect_files(host, want_claude, want_codex, timing, known)
+    data = _remote_collect_files(host, want_claude, want_codex, timing, known,
+                                 want_antigravity=want_antigravity)
     t = time.perf_counter()
     payload = zlib.compress(json.dumps(_tag_json(data), separators=(",", ":")).encode(), 6)
     secs = time.perf_counter() - t
@@ -3119,11 +3526,13 @@ def _remote_main(host: str, want_claude: bool, want_codex: bool, timing: bool = 
 
 
 def _remote_program(host: str, want_claude: bool, want_codex: bool, timing: bool = False,
-                    manifest: dict | None = None) -> bytes:
+                    manifest: dict | None = None, want_antigravity: bool = False) -> bytes:
     import zlib
     src = Path(__file__).read_bytes()
     blob = base64.b64encode(zlib.compress(src, 9)).decode()
     extra = ", timing=True" if timing else ""
+    if want_antigravity:
+        extra += ", want_antigravity=True"
     if manifest:
         m = base64.b64encode(zlib.compress(
             json.dumps(manifest, separators=(",", ":")).encode(), 9)).decode()
@@ -3143,14 +3552,15 @@ def _remote_program(host: str, want_claude: bool, want_codex: bool, timing: bool
 
 
 def _remote_exchange(host: str, want_claude: bool, want_codex: bool,
-                     manifest: dict | None) -> dict:
+                     manifest: dict | None, want_antigravity: bool = False) -> dict:
     """One `ssh host python3 -` call and its reply handling. Returns {"data", "wire",
     "decode", "encode"} on success, else {"failed": True} or {"fallback": True}."""
     import zlib
     cmd = [*_SSH, host, "python3", "-"]
     try:
         r = _run_ssh(cmd, input=_remote_program(host, want_claude, want_codex,
-                                              timing=timing_enabled(), manifest=manifest),
+                                              timing=timing_enabled(), manifest=manifest,
+                                              want_antigravity=want_antigravity),
                      capture_output=True, timeout=remote_fetch_timeout(),
                      progress=f"{host}: parsing logs on {host}")
     except subprocess.TimeoutExpired:
@@ -3195,7 +3605,7 @@ def _remote_exchange(host: str, want_claude: bool, want_codex: bool,
 
 
 def fetch_remote_bundle(host: str, want_claude: bool = True, want_codex: bool = True,
-                        cache: "CacheStore | None" = None) -> dict:
+                        cache: "CacheStore | None" = None, want_antigravity: bool = False) -> dict:
     """Parse a host's logs on the host itself and fetch the results (cached).
     Returns {"ok": True, ...} on success, {"failed": True} when the host is
     unreachable or timed out (nothing more to try), or {"fallback": True}
@@ -3221,9 +3631,11 @@ def fetch_remote_bundle(host: str, want_claude: bool = True, want_codex: bool = 
     kinds = ("claude", "hook") if want_claude else ()
     if want_codex:
         kinds += ("codex",)
+    if want_antigravity:
+        kinds += ("antigravity",)
     manifest = _remote_manifest(st, host, kinds) if st is not None else None
 
-    ex = _remote_exchange(host, want_claude, want_codex, manifest)
+    ex = _remote_exchange(host, want_claude, want_codex, manifest, want_antigravity)
     if "data" not in ex:
         res = ex
     else:
@@ -3233,7 +3645,7 @@ def fetch_remote_bundle(host: str, want_claude: bool = True, want_codex: bool = 
             if bundle is None:
                 print(f"cctrack: cache couldn't supply {host}'s unchanged files; "
                       f"fetching everything from {host} again", file=sys.stderr)
-                ex = _remote_exchange(host, want_claude, want_codex, None)
+                ex = _remote_exchange(host, want_claude, want_codex, None, want_antigravity)
                 if "data" not in ex:
                     res = ex
                 else:
@@ -4028,12 +4440,8 @@ def print_report(daily: dict, monthly: dict, days: int | None = None,
     # Header
     agents_present = {src.get("agent", "claude") for src in sources
                       if src["daily"] or src["hook_daily"]}
-    if agents_present == {"codex"}:
-        title = "cctrack — Codex Cost Report"
-    elif "codex" in agents_present:
-        title = "cctrack — Claude Code + Codex Cost Report"
-    else:
-        title = "cctrack — Claude Code Cost Report"
+    shown = [a for a in AGENT_LABELS if a in agents_present] or ["claude"]
+    title = f"cctrack — {' + '.join(AGENT_LABELS[a] for a in shown)} Cost Report"
     print(title)
     print("═" * len(title))
     print("All dates and day boundaries are UTC.")
@@ -4214,7 +4622,8 @@ def print_report(daily: dict, monthly: dict, days: int | None = None,
 
     if saw_unknown_model:
         print()
-        print("  ? = unrecognized model — priced at default Sonnet rates; update cctrack's rate card")
+        print("  ? = unrecognized model — estimated at fallback rates (Claude Sonnet, GPT-5 or "
+              "Gemini 4 Neon); update cctrack's rate card")
 
     if show_energy:
         print()
@@ -4438,10 +4847,17 @@ def print_explore(events: list[dict], date_str: str,
 
     # ── Top sessions ──
     ranked = sorted(by_session.items(), key=lambda kv: -kv[1]["cost"])
+    # The hook is Claude Code's; a day without Claude Code has nothing to compare.
+    show_hook = bool(hook_by_session) or any(e.get("agent", "claude") == "claude"
+                                             for e in day_events)
     if ranked:
         print(f"Top sessions ({min(len(ranked), 10)} of {len(ranked)}):")
-        print(f"  {'Session':<14} {'Project':<20} {'Model':<14} {'JSONL $':>10} {'Hook $':>10}")
-        print(f"  {'─'*14} {'─'*20} {'─'*14} {'─'*10} {'─'*10}")
+        if show_hook:
+            print(f"  {'Session':<14} {'Project':<20} {'Model':<14} {'JSONL $':>10} {'Hook $':>10}")
+            print(f"  {'─'*14} {'─'*20} {'─'*14} {'─'*10} {'─'*10}")
+        else:
+            print(f"  {'Session':<14} {'Project':<20} {'Model':<14} {'Log $':>10}")
+            print(f"  {'─'*14} {'─'*20} {'─'*14} {'─'*10}")
         for (src, sid), d in ranked[:10]:
             hook_cost = hook_by_session.get((src, sid))
             hook_str = f"${hook_cost:>8,.2f}" if hook_cost is not None else "     —"
@@ -4450,11 +4866,12 @@ def print_explore(events: list[dict], date_str: str,
             )) or "(unknown)"
             sid_short = (sid[:12] + "…") if len(sid) > 13 else (sid or "(none)")
             print(f"  {sid_short:<14} {d['project'][:20]:<20} {models[:14]:<14} "
-                  f"${d['cost']:>8,.2f} {hook_str:>10}")
+                  f"${d['cost']:>8,.2f}" + (f" {hook_str:>10}" if show_hook else ""))
         print()
 
     if saw_unknown:
-        print("  ? = unrecognized model — priced at default Sonnet rates; update the rate card")
+        print("  ? = unrecognized model — estimated at fallback rates (Claude Sonnet, GPT-5 or "
+              "Gemini 4 Neon); update the rate card")
         print()
 
     # ── Session sources (where the events physically live) ──
@@ -4489,9 +4906,12 @@ def print_explore(events: list[dict], date_str: str,
                 print(f"     file: {fpath}")
         print()
 
-    print("Costs are priced from the transcripts at list price. Hook $ is Claude Code's own")
-    print("counter, shown for comparison: it misses usage when the status line isn't redrawn")
-    print("and can over-count when two processes share a session id.")
+    if show_hook:
+        print("Costs are priced from the transcripts at list price. Hook $ is Claude Code's own")
+        print("counter, shown for comparison: it misses usage when the status line isn't redrawn")
+        print("and can over-count when two processes share a session id.")
+    else:
+        print("Costs are priced from the logs at list price.")
     if not project_filter and ranked and _needs_tracing():
         print("Re-run with --explore <date> --project <name> to trace one project.")
     print()
@@ -4505,13 +4925,13 @@ def print_explore(events: list[dict], date_str: str,
 
 SCHEMA_VERSION = 1
 # Date the rate card was last verified against both providers' price pages.
-RATE_CARD_VERSION = "2026-11-24"
+RATE_CARD_VERSION = "2026-12-16"
 RATE_CARD_SOURCES = {
     "anthropic": "https://platform.claude.com/docs/en/about-claude/pricing",
     "openai": "https://developers.openai.com/api/docs/pricing",
 }
 TOKEN_CLASSES = ("input", "output", "cache_read", "cache_write_5m", "cache_write_1h")
-_SANDBOX_PATH_RE = re.compile(r"/sandboxes/([^/]+)/(?:claude|codex)/")
+_SANDBOX_PATH_RE = re.compile(r"/sandboxes/([^/]+)/(?:claude|codex|antigravity)/")
 
 
 def cctrack_version() -> str:
@@ -4606,7 +5026,7 @@ def make_redactor(enabled: bool):
 def parse_billing_mode(spec: str | None) -> dict:
     """'api', 'subscription', or per agent 'claude=subscription,codex=api'.
     Logs can't tell; default 'unknown'."""
-    modes = {"claude": "unknown", "codex": "unknown"}
+    modes = {"claude": "unknown", "codex": "unknown", "antigravity": "unknown"}
     spec = (spec or os.environ.get("CCTRACK_BILLING_MODE") or "").strip()
     for part in filter(None, (p.strip() for p in spec.split(","))):
         if "=" in part:
@@ -4798,7 +5218,7 @@ def rate_card_rows(models) -> list[dict]:
     out = []
     for m in sorted(set(models)):
         row = _find_rate_row(m)
-        base = row or (OPENAI_FALLBACK_RATES if _is_openai_model(m) else SONNET_RATES)
+        base = row or _fallback_rates(m)
 
         def per_class(r):
             return {"input": r["input"], "output": r["output"], "cache_read": r["cache_read"],
@@ -4825,7 +5245,7 @@ def _source_key(path: str, roots) -> tuple:
     host = path.split(":", 1)[0] if ":" in path and not path.startswith("/") else "local"
     local = path.split(":", 1)[1] if host != "local" else path
     sb = sandbox_of(path, roots)
-    for marker in ("/projects/", "/sessions/", "/archived_sessions/"):
+    for marker in ("/projects/", "/sessions/", "/archived_sessions/", "/conversations/"):
         if marker in local:
             return host, sb, local.split(marker, 1)[0] + marker.rstrip("/")
     return host, sb, str(Path(local).parent)
@@ -4863,7 +5283,8 @@ def build_coverage(file_stats: dict, events: list[dict], sources: list[dict],
     by_src: dict[tuple, dict] = {}
     for path, st in file_stats.items():
         host, sb, d = _source_key(path, roots)
-        agent = "codex" if ("/sessions" in d or "/archived_sessions" in d) else "claude"
+        agent = ("codex" if ("/sessions" in d or "/archived_sessions" in d) else
+                 "antigravity" if d.endswith("/conversations") else "claude")
         s = by_src.setdefault((host, sb, d, agent), {
             "files": 0, "unreadable_files": 0, "lines": 0, "bad_lines": 0,
             "records": 0, "first": None, "last": None})
@@ -5252,7 +5673,7 @@ def main():
     timing = _Timing(timing_enabled())
     parser = argparse.ArgumentParser(
         prog="cctrack",
-        description="Claude Code cost reporter — scans JSONL logs and reports token usage + cost"
+        description="Claude Code, Codex and Antigravity cost reporter — scans their logs and reports token usage + cost"
     )
     parser.add_argument(
         "--days", type=int, default=None,
@@ -5291,9 +5712,10 @@ def main():
         help="Uninstall the cctrack statusline hook"
     )
     parser.add_argument(
-        "--agent", choices=("all", "claude", "codex"), default="all",
+        "--agent", choices=("all", "claude", "codex", "antigravity"), default="all",
         help="Which coding agents to include (default: all found). Codex logs "
-             "are read from $CODEX_HOME or ~/.codex."
+             "are read from $CODEX_HOME or ~/.codex; Antigravity conversations from "
+             "~/.gemini/antigravity*/conversations."
     )
     cache_group = parser.add_argument_group(
         "parse cache",
@@ -5349,6 +5771,7 @@ def main():
     file_stats: dict = {} if detail_mode else None
     zst_total = 0
     want_codex = args.agent in ("all", "codex")
+    want_antigravity = args.agent in ("all", "antigravity")
 
     # Hook management (run and exit)
     if args.install_hook:
@@ -5368,6 +5791,7 @@ def main():
 
     files: list = []
     codex_files: list = []
+    agy_files: list = []
     hook_dirs: list = []
     unwinding = False
     store = None
@@ -5376,7 +5800,8 @@ def main():
             hook_files = [f for d in hook_dirs for f in d.rglob("statusline*.jsonl")]
         except OSError:
             hook_files = []
-        return {"claude parse": files, "codex parse": codex_files, "hook read": hook_files}
+        return {"claude parse": files, "codex parse": codex_files,
+                "antigravity parse": agy_files, "hook read": hook_files}
     try:
         # ── Local source: JSONL events + hook data ──
         mode = cache_mode(args.no_cache, args.rebuild_cache)
@@ -5443,15 +5868,18 @@ def main():
                     "deltas": local_hook_events, "_hook_rows": local_hook_rows,
                     "_hook_baselines": local_baselines, "_hook_monthly": local_hook_monthly}]
 
-        # Codex is its own source on each machine: it's priced from the per-response
-        # usage Codex logs, and must never be displaced by Claude's hook coverage.
-        def _add_codex_source(name: str, events: list[dict]) -> None:
+        # Codex and Antigravity are each their own source on each machine: priced from
+        # the per-call usage they log, never displaced by Claude's hook coverage.
+        def _add_exact_source(name: str, agent: str, events: list[dict]) -> None:
             if not events:
                 return
             all_events.extend(events)
-            sources.append({"name": name, "agent": "codex", "exact": True,
+            sources.append({"name": name, "agent": agent, "exact": True,
                             "daily": {}, "hook_daily": {},
                             "install_date": None, "deltas": []})
+
+        def _add_codex_source(name: str, events: list[dict]) -> None:
+            _add_exact_source(name, "codex", events)
 
         if want_codex:
             timing.phase("discovery")
@@ -5467,6 +5895,15 @@ def main():
                 print(f"  Note: skipped {zst_skipped} compressed Codex rollout(s) (.jsonl.zst) — "
                       f"install `zstd` (or use Python 3.14+) to include them.", file=sys.stderr)
 
+        if want_antigravity:
+            timing.phase("discovery")
+            agy_files = discover_antigravity_files()
+            timing.phase("antigravity parse")
+            h0 = _cache_hits(store)
+            _add_exact_source("local", "antigravity",
+                              parse_antigravity_events(agy_files, file_stats=file_stats, cache=store))
+            _note_cache_use(timing, "antigravity parse", store, h0, len(agy_files))
+
         # ── One source per remote host. Deltas are computed per host so a
         # session's cumulative history never mixes across hosts. ──
         if args.remote:
@@ -5475,10 +5912,15 @@ def main():
                 # below then read from it, or stream raw logs if it fell back.
                 rphase = f"remote {host}"
                 timing.phase(rphase)
-                fetch_remote_bundle(host, want_claude, want_codex, cache=store)
+                fetch_remote_bundle(host, want_claude, want_codex, cache=store,
+                                    want_antigravity=want_antigravity)
                 if want_codex:
                     remote_codex = parse_remote_codex_events(host, file_stats)
                     _add_codex_source(host, remote_codex)
+                    timing.phase(rphase)
+                if want_antigravity:
+                    _add_exact_source(host, "antigravity",
+                                      parse_remote_antigravity_events(host, file_stats))
                     timing.phase(rphase)
                 if not want_claude:
                     _note_remote_timing(timing, host)

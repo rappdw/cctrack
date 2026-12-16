@@ -261,12 +261,13 @@ def test_csv_sessions_header_and_values():
 
 
 def test_billing_mode_spec(monkeypatch):
-    assert cctrack.parse_billing_mode("subscription") == {"claude": "subscription",
-                                                          "codex": "subscription"}
+    assert cctrack.parse_billing_mode("subscription") == {
+        "claude": "subscription", "codex": "subscription", "antigravity": "subscription"}
     assert cctrack.parse_billing_mode("claude=subscription,codex=api") == {
-        "claude": "subscription", "codex": "api"}
+        "claude": "subscription", "codex": "api", "antigravity": "unknown"}
     monkeypatch.setenv("CCTRACK_BILLING_MODE", "api")
-    assert cctrack.parse_billing_mode(None) == {"claude": "api", "codex": "api"}
+    assert cctrack.parse_billing_mode(None) == {"claude": "api", "codex": "api",
+                                                "antigravity": "api"}
 
 
 def test_remote_stream_carries_file_paths():

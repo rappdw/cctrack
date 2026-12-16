@@ -303,10 +303,10 @@ def test_calculate_cost_1h_vs_5m_cache_write_differ():
 
 def test_get_rates_include_1h_cache_write():
     # Every family exposes cache_write_1h; Anthropic prices it at 2× input
-    # (OpenAI has a single cache-write tier, so its rows carry one price).
+    # (OpenAI and Google have a single cache-write tier, so their rows carry one price).
     for r in cctrack.RATES:
         assert "cache_write_1h" in r
-        if r.get("provider") != "openai":
+        if r.get("provider") == "anthropic":
             assert abs(r["cache_write_1h"] - 2.0 * r["input"]) < 0.001
 
 
