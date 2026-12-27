@@ -1053,7 +1053,7 @@ def fetch_remote_hook_data(host: str) -> str:
         f"find {hook_dirs} -name 'statusline*.jsonl' "
         f"-exec echo '{HOOK_FILE_SEP}' \\; -exec cat {{}} \\; 2>/dev/null; "
         f"find {hook_dirs} -name 'monthly-*.json' "
-        f"-exec echo '{MONTHLY_FILE_SEP}' \\; -exec cat {{}} \\; 2>/dev/null; "
+        f"-exec echo '{MONTHLY_FILE_SEP}' {{}} \\; -exec cat {{}} \\; 2>/dev/null; "
         f"find {hook_dirs} -name 'session-baselines.json' "
         f"-exec echo '{BASELINE_FILE_SEP}' \\; -exec cat {{}} \\; 2>/dev/null; "
         f"true"
@@ -1103,6 +1103,12 @@ def parse_hook_blob(raw: str) -> tuple[list[dict], dict, dict]:
 
     monthly: dict[str, dict] = {}
     for chunk in monthly_raw.split(MONTHLY_FILE_SEP):
+        # The separator line may carry the file's path: "<SEP> /path/monthly-….json".
+        first, nl, rest = chunk.partition("\n")
+        box = None
+        if first.strip() and not first.lstrip().startswith("{"):
+            box = _hook_dir_box(Path(first.strip()).parent)
+            chunk = rest
         chunk = chunk.strip()
         if not chunk:
             continue
@@ -1110,12 +1116,10 @@ def parse_hook_blob(raw: str) -> tuple[list[dict], dict, dict]:
             data = json.loads(chunk)
         except (json.JSONDecodeError, ValueError):
             continue
+        if not isinstance(data, dict):
+            continue
         for date_str, day_data in data.get("days", {}).items():
-            entry = {
-                "cost": float(day_data.get("cost", 0.0)),
-                "sessions": int(day_data.get("sessions", 0)),
-            }
-            merge_monthly_summaries(monthly, {date_str: entry})
+            merge_monthly_summaries(monthly, {date_str: _monthly_entry(day_data, box)})
 
     baselines: dict[str, dict] = {}
     for chunk in baseline_chunks:
@@ -1134,15 +1138,38 @@ def parse_hook_blob(raw: str) -> tuple[list[dict], dict, dict]:
     return events, monthly, baselines
 
 
+def _hook_dir_box(cctrack_dir) -> str | None:
+    """The Sandy sandbox a hook data dir belongs to: `<root>/claude/cctrack` → the
+    root's name, which `sandy --rsync` keeps on the other host. None for a host's
+    own `~/.claude/cctrack` (never copied between hosts)."""
+    p = Path(cctrack_dir)
+    if p.name == "cctrack" and p.parent.name == "claude" and p.parent.parent.name:
+        return p.parent.parent.name
+    return None
+
+
+def _monthly_entry(day_data: dict, box: str | None) -> dict:
+    """One rolled-up day as read from a monthly file: {cost, sessions}, plus
+    `by_box` {sandbox: {cost, sessions}} when the file belongs to a sandbox, so
+    copies of one sandbox on several hosts can be told apart (reconcile_sources)."""
+    entry = {"cost": float(day_data.get("cost", 0.0)),
+             "sessions": int(day_data.get("sessions", 0))}
+    if box is not None:
+        entry["by_box"] = {box: dict(entry)}
+    return entry
+
+
 def merge_monthly_summaries(target: dict, source: dict) -> None:
-    """Merge per-date {cost, sessions} summaries from source into target,
-    summing where dates overlap (e.g. same day on multiple hosts)."""
+    """Merge per-date {cost, sessions[, by_box]} summaries from source into
+    target, summing where dates overlap (several sandboxes on one host)."""
     for date_str, data in source.items():
-        if date_str in target:
-            target[date_str]["cost"] += data["cost"]
-            target[date_str]["sessions"] += data["sessions"]
-        else:
-            target[date_str] = dict(data)
+        t = target.setdefault(date_str, {"cost": 0.0, "sessions": 0})
+        t["cost"] += data["cost"]
+        t["sessions"] += data["sessions"]
+        for box, b in data.get("by_box", {}).items():
+            tb = t.setdefault("by_box", {}).setdefault(box, {"cost": 0.0, "sessions": 0})
+            tb["cost"] += b["cost"]
+            tb["sessions"] += b["sessions"]
 
 
 # ── Hook infrastructure ───────────────────────────────────────────────
@@ -3270,7 +3297,9 @@ def _remote_hook_blob(hook_dirs, patterns=None) -> str:
             for f in sorted(d.rglob(pattern)):
                 lines = _read_text_lines(str(f))
                 if lines is not None:
-                    parts.append(sep + "\n" + "".join(lines))
+                    # Monthly files name their path (parse_hook_blob reads the sandbox from it).
+                    head = f"{sep} {f}" if sep == MONTHLY_FILE_SEP else sep
+                    parts.append(head + "\n" + "".join(lines))
     return "\n".join(parts)
 
 
@@ -3921,22 +3950,20 @@ def _write_session_baselines(cctrack_dir: Path, baselines: dict) -> None:
 
 def load_monthly_hook_summaries(cctrack_dir: Path | None = None) -> dict:
     """Load pre-aggregated monthly-YYYY-MM.json summary files.
-    Returns {date_str: {cost: float, sessions: int}}."""
+    Returns {date_str: {cost: float, sessions: int[, by_box]}} (see _monthly_entry)."""
     if cctrack_dir is None:
         cctrack_dir = CCTRACK_DIR
     if not cctrack_dir.exists():
         return {}
 
+    box = _hook_dir_box(cctrack_dir)
     result: dict[str, dict] = {}
     for path in sorted(cctrack_dir.glob("monthly-*.json")):
         try:
             data = json.loads(path.read_text())
             for date_str, day_data in data.get("days", {}).items():
-                result[date_str] = {
-                    "cost": float(day_data.get("cost", 0.0)),
-                    "sessions": int(day_data.get("sessions", 0)),
-                }
-        except (json.JSONDecodeError, OSError):
+                result[date_str] = _monthly_entry(day_data, box)
+        except (json.JSONDecodeError, OSError, AttributeError):
             continue
     return result
 
@@ -4182,6 +4209,7 @@ def reconcile_sources(events: list[dict], sources: list[dict], timing=None) -> l
         rows = [r for r in rows if not baselines.get(r["session_id"], {}).get("date")
                 or r["date_str"] > baselines[r["session_id"]]["date"]]
         rows = _drop_copied_hook_rows(rows)
+        _drop_copied_rolled_days(hook_sources)
         deltas = compute_hook_deltas(rows, baselines)
         owners = defaultdict(set)
         for e in events:
@@ -4195,6 +4223,13 @@ def reconcile_sources(events: list[dict], sources: list[dict], timing=None) -> l
         # only session-days with no transcript anywhere (lost or missing logs).
         transcribed = {(e.get("session_id", ""), _event_date(e)) for e in events
                        if e.get("agent", "claude") == "claude"}
+        # Days each machine holds a Claude transcript for, counting copies that
+        # dedup billed to another machine (an rsynced sandbox's logs are on both).
+        held: dict[str, set] = defaultdict(set)
+        for e in events:
+            if e.get("agent", "claude") == "claude":
+                for host in _event_hosts(e):
+                    held[host].add(_event_date(e))
         for src in hook_sources:
             src["deltas"] = [d for d in deltas if d.get("source") == src["name"]]
             src["hook_daily"] = aggregate_hook_data(src["deltas"], src.get("_hook_monthly"))
@@ -4206,9 +4241,49 @@ def reconcile_sources(events: list[dict], sources: list[dict], timing=None) -> l
                     only_ids[d["date_str"]].add(d["session_id"])
             src["hook_only_daily"] = dict(only)
             src["hook_only_sessions"] = dict(only_ids)
+            # A rolled-up day counts only where this machine has no transcript
+            # for it, not even a copy priced under another machine.
             src["hook_rolled_daily"] = {day: data["cost"] for day, data
-                                        in (src.get("_hook_monthly") or {}).items()}
+                                        in (src.get("_hook_monthly") or {}).items()
+                                        if day not in held[src["name"]]}
     return events
+
+
+def _drop_copied_rolled_days(sources: list[dict]) -> None:
+    """Count each sandbox's rolled-up day once across machines. `sandy --rsync`
+    copies a sandbox's monthly-*.json with it, so the same day's summary sits
+    under both hosts; the summaries carry no session ids, so the sandbox name
+    (`by_box`) is the identity. The largest figure is kept: a copy holds the
+    same number, and a host that rolled the day up later had the copied
+    readings too. Ties go to the local machine, then the first host by name.
+    Rebuilds each source's `_hook_monthly` without the copies it lost."""
+    best: dict[tuple, tuple] = {}
+    for src in sources:
+        for day, data in (src.get("_hook_monthly") or {}).items():
+            for box, b in data.get("by_box", {}).items():
+                rank = (-b["cost"], src["name"] != "local", src["name"])
+                if (box, day) not in best or rank < best[(box, day)]:
+                    best[(box, day)] = rank
+    for src in sources:
+        monthly = src.get("_hook_monthly")
+        if not monthly:
+            continue
+        kept: dict[str, dict] = {}
+        for day, data in monthly.items():
+            boxes = data.get("by_box", {})
+            lost = [box for box in boxes if best[(box, day)][2] != src["name"]]
+            if not lost:
+                kept[day] = data
+                continue
+            entry = {"cost": data["cost"] - sum(boxes[b]["cost"] for b in lost),
+                     "sessions": data["sessions"] - sum(boxes[b]["sessions"] for b in lost)}
+            left = {b: v for b, v in boxes.items() if b not in lost}
+            if left:
+                entry["by_box"] = left
+            elif abs(entry["cost"]) < 1e-9 and entry["sessions"] <= 0:
+                continue                      # the whole day was another host's copy
+            kept[day] = entry
+        src["_hook_monthly"] = kept
 
 
 def _drop_copied_hook_rows(rows: list[dict]) -> list[dict]:
