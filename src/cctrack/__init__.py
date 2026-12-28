@@ -26,7 +26,7 @@ from pathlib import Path
 
 # ── Rate card (per million tokens) ──────────────────────────────────────
 
-def _oa(family, tier, inp, cached, out, cache_write=None, lc=None):
+def _oa(family, tier, inp, cached, out, cache_write=None, lc=None, intro=None):
     """Build an OpenAI rate-card row (see the OpenAI block in RATES)."""
     row = {"family": family, "tier": tier, "provider": "openai",
            "input": inp, "output": out,
@@ -40,6 +40,15 @@ def _oa(family, tier, inp, cached, out, cache_write=None, lc=None):
         }
         row["long_context"]["cache_write"] = row["long_context"]["cache_write_1h"] = (
             l_cw[0] if l_cw else l_in)
+    if intro:
+        # An earlier price: same shape as the row's own rates (input, cached, out,
+        # cache_write[, lc]), used for usage on/before `until`.
+        early = _oa(family, tier, *intro["rates"], lc=intro.get("lc"))
+        row["intro"] = {"until": intro["until"],
+                        **{k: early[k] for k in ("input", "output", "cache_read",
+                                                 "cache_write", "cache_write_1h")}}
+        if "long_context" in early:
+            row["intro"]["long_context"] = early["long_context"]
     return row
 
 
@@ -53,7 +62,7 @@ def _oa(family, tier, inp, cached, out, cache_write=None, lc=None):
 # "intro" is a time-limited launch price applying to usage on/before "until".
 # "long_context" rates apply to a whole request whose prompt (input + cache
 # reads + cache writes) exceeds "over".
-# Source: https://platform.claude.com/docs/en/about-claude/pricing (2026-11-24).
+# Source: https://platform.claude.com/docs/en/about-claude/pricing (2026-11-24; re-checked 2026-12-28).
 def _an(family, tier, inp, cw5, cw1h, read, out, lc=None):
     """Build an Anthropic rate-card row."""
     row = {"family": family, "tier": tier, "provider": "anthropic", "input": inp,
@@ -90,6 +99,7 @@ RATES = [
     _an("claude-mythos-5",       "frontier", 10.00, 12.50, 20.00, 1.00,  50.00),
     # Mythos Preview predates the current price list; kept at Mythos 5 rates.
     _an("claude-mythos-preview", "frontier", 10.00, 12.50, 20.00, 1.00,  50.00),
+    _an("claude-opus-5-6",       "opus",      4.00,  5.00,  8.00, 0.20,  20.00),
     _an("claude-opus-5-5",       "opus",      4.00,  5.00,  8.00, 0.20,  20.00),
     _an("claude-opus-5",         "opus",      5.00,  6.25, 10.00, 0.50,  25.00),
     _an("claude-opus-4-8",       "opus",      5.00,  6.25, 10.00, 0.50,  25.00),
@@ -98,6 +108,7 @@ RATES = [
     _an("claude-opus-4-5",       "opus",      5.00,  6.25, 10.00, 0.50,  25.00),
     _an("claude-opus-4-1",       "opus",     15.00, 18.75, 30.00, 1.50,  75.00),
     _an("claude-opus-4",         "opus",     15.00, 18.75, 30.00, 1.50,  75.00),
+    _an("claude-sonnet-5-6",     "sonnet",    2.00,  2.50,  4.00, 0.10,  10.00),
     _an("claude-sonnet-5-5",     "sonnet",    2.00,  2.50,  4.00, 0.10,  10.00),
     # Sonnet 5's $2/$10 launch price became permanent; the scheduled Sep 1 2026
     # rise to $3/$15 was cancelled.
@@ -116,7 +127,7 @@ RATES = [
     _an("claude-haiku-3",        "haiku",     0.25,  0.30,  0.50, 0.03,   1.25),
 ] + [
     # ── OpenAI (Codex CLI). Source: https://developers.openai.com/api/docs/pricing
-    # (Standard tier, fetched 2026-10-12; re-checked 2026-11-16 and 2026-11-24). OpenAI lists
+    # (Standard tier, fetched 2026-10-12; re-checked 2026-11-16, 2026-11-24 and 2026-12-28). OpenAI lists
     # 30-minute and 12-hour cache writes, but Codex logs a single
     # cache_write_input_tokens count with no TTL, so writes are priced at the
     # 30-minute rate and cache_write == cache_write_1h (12h writes, at 2x, would
@@ -127,6 +138,10 @@ RATES = [
     # Codex variants without their own row (gpt-5.1-codex, …) price as their base
     # model — consistent with the one listed variant (gpt-5.3-codex == gpt-5.2).
     # "tier" is a price-class proxy for the energy model only.
+    # gpt-5.6-sol's $4/$20 was promotional "until November 30, 2026" (the page
+    # said so in its footnote; web.archive.org snapshots show the switch to
+    # $5/$30 between 2026-12-01 and 12-02), so the old price is its "intro".
+    _oa("gpt-6.3-astra", "frontier",  8.00, 0.40,  40.00, 10.00, lc=(16.00, 0.80, 60.00, 20.00)),
     _oa("gpt-6.2-astra", "frontier",  8.00, 0.40,  40.00, 10.00, lc=(16.00, 0.80, 60.00, 20.00)),
     _oa("gpt-6.2-sol",   "sonnet",    2.00, 0.10,  10.00,  2.50, lc=(4.00, 0.20, 15.00, 5.00)),
     _oa("gpt-6-astra",   "frontier", 10.00, 1.00,  50.00, 12.50, lc=(20.00, 2.00, 75.00, 25.00)),
@@ -134,7 +149,9 @@ RATES = [
     _oa("gpt-6.1-terra", "sonnet",    1.00, 0.05,   5.00,  1.25, lc=(2.00, 0.10,  7.50, 2.50)),
     _oa("gpt-6-sol",     "sonnet",    2.00, 0.20,  10.00,  2.50, lc=(4.00, 0.40, 15.00, 5.00)),
     _oa("gpt-6-luna",    "haiku",     0.10, 0.01,   0.50,  0.125, lc=(0.20, 0.02, 0.75, 0.25)),
-    _oa("gpt-5.6-sol",   "opus",      4.00, 0.40,  20.00,  5.00, lc=(8.00, 0.80, 30.00, 10.00)),
+    _oa("gpt-5.6-sol",   "opus",      5.00, 0.50,  30.00,  6.25, lc=(10.00, 1.00, 45.00, 12.50),
+        intro={"until": "2026-11-30", "rates": (4.00, 0.40, 20.00, 5.00),
+               "lc": (8.00, 0.80, 30.00, 10.00)}),
     _oa("gpt-5.6-terra", "sonnet",    2.00, 0.20,  12.00,  2.50, lc=(4.00, 0.40, 18.00, 5.00)),
     _oa("gpt-5.6-luna",  "haiku",     0.20, 0.02,   1.20,  0.25, lc=(0.40, 0.04, 1.80, 0.50)),
     _oa("gpt-5.5-pro",   "frontier", 30.00, None, 180.00, lc=(60.00, None, 270.00)),
@@ -160,7 +177,7 @@ RATES = [
     _oa("o3",            "sonnet",    2.00, 0.50,   8.00),
 ] + [
     # ── Google Gemini (Antigravity). Source: https://aistudio.google.com/docs/pricing
-    # (Standard paid tier, fetched 2026-12-16). Output includes thinking tokens.
+    # (Standard paid tier, fetched 2026-12-16; re-checked 2026-12-28). Output includes thinking tokens.
     # "Context caching" is the cached-input rate; Google lists no write charge for
     # implicit caching, so a cache write bills as ordinary input — except Gemini 4
     # from 2027-01-12, where a cache write costs 1.25x input (the base row; the
@@ -172,6 +189,10 @@ RATES = [
         intro={"until": "2027-01-11", "cache_write": 4.00, "cache_write_1h": 4.00}),
     _gm("gemini-4-neon",          "sonnet", 3.00, 0.15,  15.00, 3.75,
         intro={"until": "2027-01-11", "cache_write": 3.00, "cache_write_1h": 3.00}),
+    # Gemini Helium has no "4" in its id but is in Google's Gemini 4 caching
+    # table (95% read discount, the Gemini 4 rate), so it gets the same 2027 write rule.
+    _gm("gemini-helium",          "sonnet", 1.50, 0.075,  7.50, 1.875,
+        intro={"until": "2027-01-11", "cache_write": 1.50, "cache_write_1h": 1.50}),
     _gm("gemini-4-hydrogen",      "sonnet", 1.50, 0.075,  7.50, 1.875,
         intro={"until": "2027-01-11", "cache_write": 1.50, "cache_write_1h": 1.50}),
     _gm("gemini-3.8-flash",       "haiku",  1.50, 0.15,   7.50,
@@ -198,12 +219,12 @@ MODEL_ALIASES = {
 # Historical Claude Opus 4.6/4.7 fast rates were 6x, later Opus fast is 2x.
 FAST_MULTIPLIERS = {
     "claude-opus-4-6": 6.0, "claude-opus-4-7": 6.0,
-    "claude-opus-4-8": 2.0, "claude-opus-5": 2.0, "claude-opus-5-5": 2.0,
+    "claude-opus-4-8": 2.0, "claude-opus-5": 2.0, "claude-opus-5-5": 2.0, "claude-opus-5-6": 2.0,
     "claude-fable-5-2": 2.0, "claude-mythos-5-2": 2.0,
     "gpt-5.5": 2.5,
     **dict.fromkeys(("gpt-5.3-codex", "gpt-5.4", "gpt-5.6-sol", "gpt-5.6-terra",
                      "gpt-5.6-luna", "gpt-6-astra", "gpt-6-sol", "gpt-6.1-sol", "gpt-6.1-terra",
-                     "gpt-6.2-astra", "gpt-6.2-sol",
+                     "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.3-astra",
                      "gpt-6-luna"), 2.0),
 }
 FLEX_MODELS = {
@@ -5000,7 +5021,7 @@ def print_explore(events: list[dict], date_str: str,
 
 SCHEMA_VERSION = 1
 # Date the rate card was last verified against both providers' price pages.
-RATE_CARD_VERSION = "2026-12-16"
+RATE_CARD_VERSION = "2026-12-28"
 RATE_CARD_SOURCES = {
     "anthropic": "https://platform.claude.com/docs/en/about-claude/pricing",
     "openai": "https://developers.openai.com/api/docs/pricing",

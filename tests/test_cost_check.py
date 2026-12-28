@@ -130,6 +130,7 @@ def test_cost_mismatch_values():
 # ── Rate card, checked against both pricing pages on 2026-11-24 ─────────────
 
 @pytest.mark.parametrize("model,inp,cached,out,write,lc", [
+    ("gpt-6.3-astra", 8.0, 0.40, 40.0, 10.0, (16.0, 0.80, 60.0, 20.0)),     # 2026-12-28
     ("gpt-6.2-astra", 8.0, 0.40, 40.0, 10.0, (16.0, 0.80, 60.0, 20.0)),
     ("gpt-6.2-sol", 2.0, 0.10, 10.0, 2.5, (4.0, 0.20, 15.0, 5.0)),
 ])
@@ -155,7 +156,39 @@ def test_older_openai_rows(model, inp, cached, out):
     assert (r["input"], r["cache_read"], r["output"]) == (inp, cached, out)
 
 
+# ── Rate card re-checked 2026-12-28 ──────────────────────────────────────────
+
+@pytest.mark.parametrize("day,big,rates", [
+    # gpt-5.6-sol's $4/$20 was promotional through 2026-11-30.
+    ("2026-11-30", False, (4.0, 0.40, 20.0, 5.0)),
+    ("2026-11-30", True, (8.0, 0.80, 30.0, 10.0)),
+    ("2026-12-01", False, (5.0, 0.50, 30.0, 6.25)),
+    ("2026-12-01", True, (10.0, 1.00, 45.0, 12.5)),
+    (None, False, (5.0, 0.50, 30.0, 6.25)),
+])
+def test_gpt_5_6_sol_promotion_ended(day, big, rates):
+    for model in ("gpt-5.6-sol", "gpt-5.6"):
+        r = cctrack.get_rates(model, day, request_input=300_000 if big else 1_000)
+        assert (r["input"], r["cache_read"], r["output"], r["cache_write"]) == rates
+        assert r["cache_write_1h"] == rates[3]
+    fast = cctrack.get_rates("gpt-5.6-sol", "2026-12-01", service_tier="fast")
+    assert (fast["input"], fast["output"]) == (10.0, 60.0)
+    assert cctrack.get_rates("gpt-5.6-sol", "2026-12-01", service_tier="flex")["input"] == 2.5
+
+
+@pytest.mark.parametrize("model,rates,fast", [
+    ("claude-opus-5-6", (4.0, 5.0, 8.0, 0.20, 20.0), (8.0, 40.0)),
+    ("claude-sonnet-5-6", (2.0, 2.5, 4.0, 0.10, 10.0), None),
+])
+def test_claude_5_6_rows(model, rates, fast):
+    r = cctrack.get_rates(model, request_input=900_000)          # no long-context tier
+    assert r["family"] == model
+    assert (r["input"], r["cache_write"], r["cache_write_1h"], r["cache_read"], r["output"]) == rates
+    f = cctrack.get_rates(model, service_tier="fast")
+    assert (f["input"], f["output"]) == (fast or rates[:1] + rates[4:])
+
+
 def test_rate_card_version_and_unlisted_ids():
-    assert cctrack.RATE_CARD_VERSION == "2026-12-16"
+    assert cctrack.RATE_CARD_VERSION == "2026-12-28"
     assert not cctrack.is_known_model("codex-auto-review")
     assert not cctrack.is_known_model("gpt-daybreak-blue-latest")

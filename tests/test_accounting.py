@@ -160,7 +160,7 @@ def test_service_tier_changes_and_per_record_model_do_not_change_surrounding_tur
 
 @pytest.mark.parametrize('model,base', [('claude-3-haiku-20240307', .25),
     ('claude-3-5-haiku-20241022', .8), ('gpt-5.1-codex-mini-2025-11-13', .25),
-    ('gpt-5.1-codex-max', 1.25), ('gpt-5.6-2026-10-01', 4)])
+    ('gpt-5.1-codex-max', 1.25), ('gpt-5.6-2026-10-01', 5)])
 def test_explicit_model_aliases(model, base):
     assert cctrack.get_rates(model)['input'] == base
     assert cctrack.is_known_model(model)

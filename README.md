@@ -225,10 +225,10 @@ Prices per million tokens. Claude prices are from [Anthropic's pricing page](htt
 | Fable 5.2 / Mythos 5.2 | $8.00 | $40.00 | $0.20 | $10.00 | $16.00 |
 | Fable 5.1 / Mythos 5.1 | $10.00 | $50.00 | $0.25 | $12.50 | $20.00 |
 | Fable 5 / Mythos 5 | $10.00 | $50.00 | $1.00 | $12.50 | $20.00 |
-| Opus 5.5 | $4.00 | $20.00 | $0.20 | $5.00 | $8.00 |
+| Opus 5.6 / 5.5 | $4.00 | $20.00 | $0.20 | $5.00 | $8.00 |
 | Opus 5 / 4.8 / 4.7 / 4.6 / 4.5 | $5.00 | $25.00 | $0.50 | $6.25 | $10.00 |
 | Opus 4.1 / 4 | $15.00 | $75.00 | $1.50 | $18.75 | $30.00 |
-| Sonnet 5.5 | $2.00 | $10.00 | $0.10 | $2.50 | $4.00 |
+| Sonnet 5.6 / 5.5 | $2.00 | $10.00 | $0.10 | $2.50 | $4.00 |
 | Sonnet 5 | $2.00 | $10.00 | $0.20 | $2.50 | $4.00 |
 | Sonnet 4.6 / 4.5 / 4 / 3.7 (base) | $3.00 | $15.00 | $0.30 | $3.75 | $6.00 |
 | Sonnet 4.5 / 4 (historical prompts > 200K) | $6.00 | $22.50 | $0.60 | $7.50 | $12.00 |
@@ -238,18 +238,19 @@ Prices per million tokens. Claude prices are from [Anthropic's pricing page](htt
 | Haiku 3.5 | $0.80 | $4.00 | $0.08 | $1.00 | $1.60 |
 | Haiku 3 | $0.25 | $1.25 | $0.03 | $0.30 | $0.50 |
 
-OpenAI prices (for Codex) are from [OpenAI's pricing page](https://developers.openai.com/api/docs/pricing), Standard tier, last checked 2026-11-24. Cache writes are priced at OpenAI's 30-minute rate, shown below. OpenAI also sells 12-hour writes at 2×, but Codex logs don't record which one was used. Where no cache-write price is listed, cache writes bill as ordinary input. Some ids Codex logs aren't on OpenAI's price list at all, such as `codex-auto-review` and `gpt-daybreak-blue-latest`. Those stay flagged `?` and are estimated at GPT-5 rates.
+OpenAI prices (for Codex) are from [OpenAI's pricing page](https://developers.openai.com/api/docs/pricing), Standard tier, last checked 2026-12-28. Cache writes are priced at OpenAI's 30-minute rate, shown below. OpenAI also sells 12-hour writes at 2×, but Codex logs don't record which one was used. Where no cache-write price is listed, cache writes bill as ordinary input. Some ids Codex logs aren't on OpenAI's price list at all, such as `codex-auto-review` and `gpt-daybreak-blue-latest`. Those stay flagged `?` and are estimated at GPT-5 rates.
 
 | OpenAI model | Input | Cached input | Output | Cache write | Over 272K input |
 |---|---|---|---|---|---|
-| gpt-6.2-astra | $8.00 | $0.40 | $40.00 | $10.00 | $16 / $0.80 / $60 / $20 |
+| gpt-6.3-astra / gpt-6.2-astra | $8.00 | $0.40 | $40.00 | $10.00 | $16 / $0.80 / $60 / $20 |
 | gpt-6.2-sol | $2.00 | $0.10 | $10.00 | $2.50 | $4 / $0.20 / $15 / $5 |
 | gpt-6-astra | $10.00 | $1.00 | $50.00 | $12.50 | $20 / $2 / $75 / $25 |
 | gpt-6.1-sol | $2.00 | $0.10 | $10.00 | $2.50 | $4 / $0.20 / $15 / $5 |
 | gpt-6.1-terra | $1.00 | $0.05 | $5.00 | $1.25 | $2 / $0.10 / $7.50 / $2.50 |
 | gpt-6-sol | $2.00 | $0.20 | $10.00 | $2.50 | $4 / $0.40 / $15 / $5 |
 | gpt-6-luna | $0.10 | $0.01 | $0.50 | $0.125 | $0.20 / $0.02 / $0.75 / $0.25 |
-| gpt-5.6-sol | $4.00 | $0.40 | $20.00 | $5.00 | $8 / $0.80 / $30 / $10 |
+| gpt-5.6-sol | $5.00 | $0.50 | $30.00 | $6.25 | $10 / $1 / $45 / $12.50 |
+| gpt-5.6-sol (promotional, through 2026-11-30) | $4.00 | $0.40 | $20.00 | $5.00 | $8 / $0.80 / $30 / $10 |
 | gpt-5.6-terra | $2.00 | $0.20 | $12.00 | $2.50 | $4 / $0.40 / $18 / $5 |
 | gpt-5.6-luna | $0.20 | $0.02 | $1.20 | $0.25 | $0.40 / $0.04 / $1.80 / $0.50 |
 | gpt-5.5 | $5.00 | $0.50 | $30.00 | — | $10 / $1 / $45 |
@@ -269,13 +270,13 @@ OpenAI prices (for Codex) are from [OpenAI's pricing page](https://developers.op
 
 Codex variants without their own price (e.g. `gpt-5.1-codex`) are priced as their base model, consistent with the one variant OpenAI does list (`gpt-5.3-codex` = `gpt-5.2`). Long-context and Haiku 5.5 prompt-length tiers are applied to the whole request, including cache tokens when selecting the tier. The historical Sonnet 4/4.5 premium follows [Anthropic's published whole-request pricing](https://claude.com/resources/articles/1m-context), rather than ccusage 20.0.34's marginal calculation. Explicit aliases include `gpt-5.1-codex-mini` (GPT-5 mini), `gpt-5.1-codex-max` (GPT-5.1), and `gpt-5.6` (GPT-5.6 Sol); dated snapshots of those aliases are supported.
 
-Google prices (for Antigravity) are from [Google's Gemini API pricing page](https://aistudio.google.com/docs/pricing), Standard paid tier, last checked 2026-12-16. Output includes thinking tokens. Google charges nothing extra for implicit cache writes, so they bill as input — until 2027-01-12, when cache writes on Gemini 4 models cost 1.25× input. Gemini 3.8 and 3.6 Flash double on 2027-01-01. Unknown Gemini models are flagged `?` and estimated at Gemini 4 Neon rates.
+Google prices (for Antigravity) are from [Google's Gemini API pricing page](https://aistudio.google.com/docs/pricing), Standard paid tier, last checked 2026-12-28. Output includes thinking tokens. Google charges nothing extra for implicit cache writes, so they bill as input — until 2027-01-12, when cache writes on Gemini 4 models (Google's caching page includes Gemini Helium) cost 1.25× input. Gemini 3.8 and 3.6 Flash double on 2027-01-01. Unknown Gemini models are flagged `?` and estimated at Gemini 4 Neon rates.
 
 | Google model | Input | Cached input | Output | Notes |
 |---|---|---|---|---|
 | gemini-4-carbon | $4.00 | $0.20 | $20.00 | cache writes $5.00 from 2027-01-12 |
 | gemini-4-neon | $3.00 | $0.15 | $15.00 | cache writes $3.75 from 2027-01-12 |
-| gemini-4-hydrogen | $1.50 | $0.075 | $7.50 | cache writes $1.875 from 2027-01-12 |
+| gemini-4-hydrogen / gemini-helium | $1.50 | $0.075 | $7.50 | cache writes $1.875 from 2027-01-12 |
 | gemini-3.8-flash / gemini-3.6-flash | $0.75 | $0.075 | $3.75 | $1.50 / $0.15 / $7.50 from 2027-01-01 |
 | gemini-3.5-flash-lite | $0.30 | $0.03 | $2.50 | |
 | gemini-3.1-pro-preview | $2.00 | $0.20 | $12.00 | over 200K prompt: $4 / $0.40 / $18 |

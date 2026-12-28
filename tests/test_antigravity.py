@@ -222,6 +222,8 @@ def test_copies_of_a_conversation_count_once(tmp_path):
     ("gemini-4-carbon", "2027-01-11", 4.00, 0.20, 20.00, 4.00),
     ("gemini-4-carbon", "2027-01-12", 4.00, 0.20, 20.00, 5.00),
     ("gemini-4-hydrogen", "2027-02-01", 1.50, 0.075, 7.50, 1.875),
+    ("gemini-helium", "2027-01-11", 1.50, 0.075, 7.50, 1.50),
+    ("gemini-helium", "2027-01-12", 1.50, 0.075, 7.50, 1.875),
     ("gemini-3.8-flash", "2026-12-31", 0.75, 0.075, 3.75, 0.75),
     ("gemini-3.8-flash", "2027-01-01", 1.50, 0.15, 7.50, 1.50),
     ("gemini-3.6-flash", "2026-12-16", 0.75, 0.075, 3.75, 0.75),
@@ -243,7 +245,7 @@ def test_gemini_3_1_pro_long_prompts_and_unknown_neighbours():
     assert (long_["input"], long_["output"], long_["cache_read"]) == (4.00, 18.00, 0.40)
     for m in ("gemini-3.1-flash", "gemini-4-neon-lite", "gemini-4", "gemini-3.1-pro"):
         assert not cctrack.is_known_model(m), m
-    assert cctrack.RATE_CARD_VERSION == "2026-12-16"
+    assert cctrack.RATE_CARD_VERSION == "2026-12-28"
 
 
 def test_the_surveyed_conversation_costs_what_google_charges():
